@@ -4,12 +4,14 @@ import random
 
 st.set_page_config(page_title="Online Sudoku", layout="centered")
 
+# Rozměry jednoho bloku (počet řádků p, počet sloupců q); rozměr celé mřížky je pak N = p * q
 GRID_CONFIGS = {
     "Klasické 9×9 (bloky 3×3)": (3, 3),
     "Obdélníkové 6×6 (bloky 2×3)": (2, 3),
     "Shidoku 4×4 (bloky 2×2)": (2, 2),
 }
 
+# Kolik procent políček se generátor pokusí z hotové tabulky smazat
 DIFFICULTIES = {
     "Lehké": 0.45,
     "Střední": 0.60,
@@ -19,14 +21,15 @@ DIFFICULTIES = {
 
 def is_valid_move(board, r, c, num, block_r, block_c):
     """
-    Obecná kontrola tahu pro mřížku N×N s bloky rozměru block_r × block_c.
-    Složitost: O(N).
+    Pomocná funkce pro brute-force: ověří, zda lze číslo 'num' zapsat na pozici (r, c)
+    bez porušení pravidel v řádku, sloupci a bloku. Složitost: O(N).
     """
     n = len(board)
     for i in range(n):
         if board[r][i] == num or board[i][c] == num:
             return False
 
+    # Levý horní roh příslušného bloku (block_r x block_c) pomocí celočíselného dělení
     br = block_r * (r // block_r)
     bc = block_c * (c // block_c)
     for i in range(br, br + block_r):
@@ -38,13 +41,15 @@ def is_valid_move(board, r, c, num, block_r, block_c):
 
 def solve_bruteforce(board, block_r, block_c, randomize=False):
     """
-    Obecný brute-force řešič. Při randomize=True náhodně míchá zkoušená čísla 1..N,
-    díky čemuž dokáže vygenerovat libovolnou platnou vyplněnou mřížku.
+    Klasický brute-force řešič.
+    Prochází mřížku sekvenčně po řádcích, do prvního volného pole zkouší dosadit
+    čísla 1..N a při kolizi se rekurzivně vrací (backtrack).
     """
     n = len(board)
     for r in range(n):
         for c in range(n):
             if board[r][c] == 0:
+                # Při generování pořadí čísel zamícháme, jinak by z prázdné tabulky vzniklo pokaždé stejné řešení
                 nums = list(range(1, n + 1))
                 if randomize:
                     random.shuffle(nums)
@@ -53,18 +58,13 @@ def solve_bruteforce(board, block_r, block_c, randomize=False):
                         board[r][c] = num
                         if solve_bruteforce(board, block_r, block_c, randomize):
                             return True
-                        board[r][c] = 0
+                        board[r][c] = 0  # slepá větev, návrat do původního stavu
                 return False
     return True
 
 
+# Generátor zadání: nejdřív vyplní prázdnou tabulku a pak z ní náhodně odebírá čísla
 def generate_sudoku(block_r, block_c, remove_ratio=1.0):
-    """
-    Vygeneruje zadání metodou postupného odebírání čísel (digging holes):
-    1. Vyplní prázdnou mřížku randomizovaným backtrackingem (vznikne vzorové řešení).
-    2. V náhodném pořadí zkouší mazat buňky. Po každém smazání otestuje, zda neexistuje
-       řešení s jiným číslem na dané pozici. Pokud ano, číslo vrátí, aby zůstala jednoznačnost.
-    """
     n = block_r * block_c
     solution = [[0] * n for _ in range(n)]
     solve_bruteforce(solution, block_r, block_c, randomize=True)
@@ -83,18 +83,21 @@ def generate_sudoku(block_r, block_c, remove_ratio=1.0):
         backup = puzzle[r][c]
         puzzle[r][c] = 0
 
-        # Ověření jednoznačnosti: zkusíme na pozici (r, c) dosadit všechna jiná přípustná čísla
+        # Ověření jednoznačnosti: víme, že s číslem 'backup' řešení existuje,
+        # tak zkusíme dosadit všechna ostatní čísla. Pokud některé projde, vznikla by 2 řešení.
         has_alternative = False
         for other_num in range(1, n + 1):
             if other_num == backup:
                 continue
             if is_valid_move(puzzle, r, c, other_num, block_r, block_c):
+                # Testujeme na kopii, protože řešič mění pole přímo (in-place)
                 test_board = copy.deepcopy(puzzle)
                 test_board[r][c] = other_num
                 if solve_bruteforce(test_board, block_r, block_c, randomize=False):
                     has_alternative = True
                     break
 
+        # Pokud by smazáním vzniklo druhé řešení, číslo vrátíme zpět
         if has_alternative:
             puzzle[r][c] = backup
         else:
@@ -103,6 +106,7 @@ def generate_sudoku(block_r, block_c, remove_ratio=1.0):
     return puzzle, solution
 
 
+# Vygeneruje novou hru podle zvoleného rozměru a obtížnosti a uloží ji do session_state
 def start_new_game(grid_label, diff_label):
     b_r, b_c = GRID_CONFIGS[grid_label]
     ratio = DIFFICULTIES[diff_label]
@@ -115,14 +119,17 @@ def start_new_game(grid_label, diff_label):
     st.session_state.initial_board = puzzle
     st.session_state.board = copy.deepcopy(puzzle)
     st.session_state.solution = solution
-    st.session_state.selected_num = 1
+    st.session_state.selected_num = 1  # 1..N = vkládané číslo, 0 = guma, -1 = jen označení řádku/sloupce
     st.session_state.active_cell = None
 
 
-# Inicializace při prvním spuštění aplikace
+# Inicializace stavu při prvním načtení stránky.
+# Řešení si spočítáme hrubou silou jen jednou na začátku a uložíme do session_state,
+# abychom ho nemuseli přepočítávat při každém kliknutí hráče.
 if "board" not in st.session_state:
     start_new_game("Klasické 9×9 (bloky 3×3)", "Střední")
 
+# Zkratky pro aktuální rozměry mřížky a zadání uložené v paměti
 BLOCK_R = st.session_state.block_r
 BLOCK_C = st.session_state.block_c
 N = BLOCK_R * BLOCK_C
@@ -130,6 +137,9 @@ INITIAL_BOARD = st.session_state.initial_board
 
 
 def select_tool(num):
+    # Opakované kliknutí na aktivní lupu zruší zvýraznění řádku a sloupce
+    if num == -1 and st.session_state.selected_num == -1:
+        st.session_state.active_cell = None
     st.session_state.selected_num = num
 
 
@@ -137,9 +147,11 @@ def cell_clicked(r, c):
     st.session_state.active_cell = (r, c)
     tool = st.session_state.selected_num
 
+    # Původní čísla ze zadání jsou uzamčená, povolíme na nich jen zvýraznění kříže
     if tool == -1 or INITIAL_BOARD[r][c] != 0:
         return
 
+    # Opětovné kliknutí stejným číslem buňku vymaže
     if tool == 0 or st.session_state.board[r][c] == tool:
         st.session_state.board[r][c] = 0
     else:
@@ -157,6 +169,7 @@ def find_mistakes(board, solution):
 
 
 def build_dynamic_grid_css(mistakes):
+    # Dynamické sestavení CSS pro podbarvení buněk podle jejich aktuálního stavu
     rules = ["""
     div.stButton > button {
         width: 100%;
@@ -188,6 +201,7 @@ def build_dynamic_grid_css(mistakes):
             is_num_match = (val != 0 and sel_num in range(1, N + 1) and val == sel_num)
             is_mistake = (r, c) in mistakes
 
+            # Základní barvy: zadání vs. tah hráče vs. prázdné pole
             if is_fixed:
                 bg, fg, border = "#e2e8f0", "#0f172a", "#94a3b8"
             elif is_player:
@@ -195,6 +209,7 @@ def build_dynamic_grid_css(mistakes):
             else:
                 bg, fg, border = "#ffffff", "#0f172a", "#cbd5e1"
 
+            # Zvýraznění zakliknutého řádku a sloupce
             if in_crosshair:
                 if is_fixed:
                     bg, fg, border = "#fde68a", "#0f172a", "#d97706"
@@ -203,12 +218,14 @@ def build_dynamic_grid_css(mistakes):
                 else:
                     bg, fg, border = "#fef9c3", "#0f172a", "#eab308"
 
+            # Zvýraznění všech výskytů právě zvoleného čísla
             if is_num_match:
                 if is_fixed:
                     bg, fg, border = "#334155", "#ffffff", "#0f172a"
                 else:
                     bg, fg, border = "#4f46e5", "#ffffff", "#312e81"
 
+            # Chyba oproti předpočítanému řešení má nejvyšší prioritu (červené zvýraznění)
             box_shadow = "none"
             if is_mistake:
                 bg, fg, border = "#ef4444", "#ffffff", "#991b1b"
@@ -237,7 +254,7 @@ st.markdown(build_dynamic_grid_css(current_mistakes), unsafe_allow_html=True)
 
 st.title("Online Sudoku")
 
-# Ovládací lišta pro generování náhodného zadání
+# Ovládací lišta pro výběr rozměru a generování nového zadání
 gen_col1, gen_col2, gen_col3 = st.columns([2, 2, 1.5], vertical_alignment="bottom")
 
 with gen_col1:
@@ -257,6 +274,7 @@ with gen_col2:
 with gen_col3:
     generate_clicked = st.button("Nové zadání", type="primary", use_container_width=True)
 
+# Při změně rozměru, obtížnosti nebo kliknutí na tlačítko vygenerujeme novou hru
 if (
     generate_clicked
     or selected_grid != st.session_state.grid_label
@@ -266,7 +284,7 @@ if (
     st.rerun()
 
 clues_count = sum(1 for r in range(N) for c in range(N) if INITIAL_BOARD[r][c] != 0)
-st.caption(f"Počet nápověd v vygenerovaném zadání: **{clues_count} / {N * N}** (garantované jednoznačné řešení)")
+st.caption(f"Počet nápověd ve vygenerovaném zadání: **{clues_count} / {N * N}** (garantované jednoznačné řešení)")
 
 st.write("**Vyber číslo (nebo 🔍 pro pouhé zvýraznění řádku a sloupce) a klikni do tabulky:**")
 palette_cols = st.columns(N + 2, gap="small")
@@ -300,7 +318,7 @@ with palette_cols[N + 1]:
         type="primary" if st.session_state.selected_num == -1 else "secondary",
         on_click=select_tool,
         args=(-1,),
-        help="Jen označit řádek a sloupec bez vkládání čísla",
+        help="Označit řádek a sloupec (opětovným kliknutím zrušíš zvýraznění)",
         use_container_width=True,
     )
 
@@ -313,7 +331,7 @@ st.caption(
 if current_mistakes:
     st.error(f"Pozor: V mřížce máš chybu ({len(current_mistakes)} políček neodpovídá řešení).")
 
-# Vykreslení mřížky rozdělené do bloků BLOCK_R × BLOCK_C
+# Vykreslení mřížky rozdělené do bloků BLOCK_R × BLOCK_C (počet bloků na výšku a šířku = N // rozměr_bloku)
 num_block_rows = N // BLOCK_R
 num_block_cols = N // BLOCK_C
 
