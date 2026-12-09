@@ -213,7 +213,7 @@ def cell_clicked(r, c):
                 st.session_state.notes[i][j].discard(tool)
 
 
-# Poskládá z aktivních poznámek kompaktní mini mřížku (např. 3x3) bez nadbytečných mezer navíc
+# Poskládá z aktivních poznámek kompaktní mini mřížku (např. 3x3)
 def format_cell_notes(cell_notes):
     lines = []
     for ir in range(BLOCK_R):
@@ -302,14 +302,15 @@ def build_dynamic_grid_css(mistakes):
 
             outline = "3px solid #0f172a" if is_active_cell else "none"
 
-            # Pro poznámky nastavíme malé neproporcionální písmo přímo na p, span i div uvnitř tlačítka
+            # Vyšší specifita selektoru (div.stButton.st-key-cell_r_c), aby spolehlivě přebila 1.55rem
             note_css = ""
             if has_notes:
                 note_css = f"""
-                .st-key-cell_{r}_{c} button p,
-                .st-key-cell_{r}_{c} button span,
-                .st-key-cell_{r}_{c} button div {{
-                    font-size: 0.56rem !important;
+                div.stButton.st-key-cell_{r}_{c} > button p,
+                div.stButton.st-key-cell_{r}_{c} > button span,
+                .st-key-cell_{r}_{c} div.stButton > button p,
+                .st-key-cell_{r}_{c} div.stButton > button span {{
+                    font-size: 0.58rem !important;
                     font-weight: 700 !important;
                     line-height: 1.05 !important;
                     letter-spacing: 2px !important;
