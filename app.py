@@ -111,6 +111,7 @@ def start_new_game(grid_label, diff_label):
     b_r, b_c = GRID_CONFIGS[grid_label]
     ratio = DIFFICULTIES[diff_label]
     puzzle, solution = generate_sudoku(b_r, b_c, ratio)
+    n = b_r * b_c
 
     st.session_state.grid_label = grid_label
     st.session_state.diff_label = diff_label
@@ -119,6 +120,9 @@ def start_new_game(grid_label, diff_label):
     st.session_state.initial_board = puzzle
     st.session_state.board = copy.deepcopy(puzzle)
     st.session_state.solution = solution
+    # 2D pole množin pro poznámky kandidátů v jednotlivých buňkách
+    st.session_state.notes = [[set() for _ in range(n)] for _ in range(n)]
+    st.session_state.notes_mode = False
     st.session_state.selected_num = 1  # 1..N = vkládané číslo, 0 = guma, -1 = jen označení řádku/sloupce
     st.session_state.active_cell = None
 
@@ -136,11 +140,37 @@ N = BLOCK_R * BLOCK_C
 INITIAL_BOARD = st.session_state.initial_board
 
 
+# Zjistí, která čísla (1..N) už jsou v tabulce kompletně a správně vyplněná
+def get_completed_numbers(board, solution):
+    completed = set()
+    for num in range(1, N + 1):
+        count = sum(
+            1 for r in range(N) for c in range(N)
+            if board[r][c] == num and solution[r][c] == num
+        )
+        if count == N:
+            completed.add(num)
+    return completed
+
+
 def select_tool(num):
     # Opakované kliknutí na aktivní lupu zruší zvýraznění řádku a sloupce
     if num == -1 and st.session_state.selected_num == -1:
         st.session_state.active_cell = None
+    # Při výběru gumy nebo lupy vypneme režim poznámek
+    if num in (0, -1):
+        st.session_state.notes_mode = False
     st.session_state.selected_num = num
+
+
+def toggle_notes():
+    st.session_state.notes_mode = not st.session_state.notes_mode
+    # Pokud byl vybraný nástroj guma nebo lupa, přepneme rovnou na první volné číslo
+    if st.session_state.notes_mode and st.session_state.selected_num in (0, -1):
+        completed = get_completed_numbers(st.session_state.board, st.session_state.solution)
+        available = [x for x in range(1, N + 1) if x not in completed]
+        if available:
+            st.session_state.selected_num = available[0]
 
 
 def cell_clicked(r, c):
@@ -151,11 +181,48 @@ def cell_clicked(r, c):
     if tool == -1 or INITIAL_BOARD[r][c] != 0:
         return
 
-    # Opětovné kliknutí stejným číslem buňku vymaže
-    if tool == 0 or st.session_state.board[r][c] == tool:
+    # Guma smaže jak hlavní číslo, tak všechny poznámky v políčku
+    if tool == 0:
+        st.session_state.board[r][c] = 0
+        st.session_state.notes[r][c].clear()
+        return
+
+    # Režim poznámek: do prázdného pole přidává/odebírá malé číslo kandidáta
+    if st.session_state.notes_mode:
+        if st.session_state.board[r][c] == 0:
+            if tool in st.session_state.notes[r][c]:
+                st.session_state.notes[r][c].remove(tool)
+            else:
+                st.session_state.notes[r][c].add(tool)
+        return
+
+    # Klasický zápis velkého čísla (opětovné kliknutí stejným číslem buňku vymaže)
+    if st.session_state.board[r][c] == tool:
         st.session_state.board[r][c] = 0
     else:
         st.session_state.board[r][c] = tool
+        st.session_state.notes[r][c].clear()
+        # Automaticky promažeme napsané číslo z poznámek v daném řádku, sloupci a bloku
+        for i in range(N):
+            st.session_state.notes[r][i].discard(tool)
+            st.session_state.notes[i][c].discard(tool)
+        br = BLOCK_R * (r // BLOCK_R)
+        bc = BLOCK_C * (c // BLOCK_C)
+        for i in range(br, br + BLOCK_R):
+            for j in range(bc, bc + BLOCK_C):
+                st.session_state.notes[i][j].discard(tool)
+
+
+# Poskládá z aktivních poznámek v buňce malou mřížku (např. 3x3) pomocí pevných mezer
+def format_cell_notes(cell_notes):
+    lines = []
+    for ir in range(BLOCK_R):
+        row_chars = []
+        for ic in range(BLOCK_C):
+            num = ir * BLOCK_C + ic + 1
+            row_chars.append(str(num) if num in cell_notes else "\u00A0")
+        lines.append("\u00A0".join(row_chars))
+    return "\n".join(lines)
 
 
 def find_mistakes(board, solution):
@@ -173,7 +240,7 @@ def build_dynamic_grid_css(mistakes):
     rules = ["""
     div.stButton > button {
         width: 100%;
-        height: 50px;
+        height: 56px;
         padding: 0px !important;
         border-radius: 8px !important;
         transition: all 0.1s ease-in-out !important;
@@ -194,6 +261,7 @@ def build_dynamic_grid_css(mistakes):
     for r in range(N):
         for c in range(N):
             val = st.session_state.board[r][c]
+            has_notes = (val == 0 and len(st.session_state.notes[r][c]) > 0)
             is_fixed = INITIAL_BOARD[r][c] != 0
             is_player = (val != 0 and not is_fixed)
             in_crosshair = (r == active_r or c == active_c)
@@ -207,7 +275,7 @@ def build_dynamic_grid_css(mistakes):
             elif is_player:
                 bg, fg, border = "#dbeafe", "#1e3a8a", "#60a5fa"
             else:
-                bg, fg, border = "#ffffff", "#0f172a", "#cbd5e1"
+                bg, fg, border = "#ffffff", "#334155", "#cbd5e1"
 
             # Zvýraznění zakliknutého řádku a sloupce
             if in_crosshair:
@@ -216,7 +284,7 @@ def build_dynamic_grid_css(mistakes):
                 elif is_player:
                     bg, fg, border = "#38bdf8", "#082f49", "#0284c7"
                 else:
-                    bg, fg, border = "#fef9c3", "#0f172a", "#eab308"
+                    bg, fg, border = "#fef9c3", "#334155", "#eab308"
 
             # Zvýraznění všech výskytů právě zvoleného čísla
             if is_num_match:
@@ -233,6 +301,17 @@ def build_dynamic_grid_css(mistakes):
 
             outline = "3px solid #0f172a" if is_active_cell else "none"
 
+            # Pro poznámky zmenšíme písmo a zapneme neproporcionální font, aby držela mini tabulka 3x3
+            note_css = ""
+            if has_notes:
+                note_css = """
+                font-size: 0.68rem !important;
+                font-weight: 700 !important;
+                line-height: 1.15 !important;
+                white-space: pre !important;
+                font-family: 'Courier New', Courier, monospace !important;
+                """
+
             rules.append(f"""
             .st-key-cell_{r}_{c} button {{
                 background-color: {bg} !important;
@@ -243,11 +322,22 @@ def build_dynamic_grid_css(mistakes):
             }}
             .st-key-cell_{r}_{c} button p {{
                 color: {fg} !important;
+                {note_css}
             }}
             """)
 
     return "<style>" + "\n".join(rules) + "</style>"
 
+
+# Zjistíme hotová čísla a pokud bylo právě dokončeno aktivní číslo, přepneme na další volné
+completed_nums = get_completed_numbers(st.session_state.board, st.session_state.solution)
+all_completed = (len(completed_nums) == N)
+
+if st.session_state.selected_num in completed_nums:
+    remaining = [x for x in range(1, N + 1) if x not in completed_nums]
+    st.session_state.selected_num = remaining[0] if remaining else -1
+    if all_completed:
+        st.session_state.notes_mode = False
 
 current_mistakes = find_mistakes(st.session_state.board, st.session_state.solution)
 st.markdown(build_dynamic_grid_css(current_mistakes), unsafe_allow_html=True)
@@ -286,8 +376,11 @@ if (
 clues_count = sum(1 for r in range(N) for c in range(N) if INITIAL_BOARD[r][c] != 0)
 st.caption(f"Počet nápověd ve vygenerovaném zadání: **{clues_count} / {N * N}** (garantované jednoznačné řešení)")
 
-st.write("**Vyber číslo (nebo 🔍 pro pouhé zvýraznění řádku a sloupce) a klikni do tabulky:**")
-palette_cols = st.columns(N + 2, gap="small")
+mode_text = "REŽIM POZNÁMEK (malá čísla)" if st.session_state.notes_mode else "NORMÁLNÍ REŽIM (velká čísla)"
+st.write(f"**Vyber číslo a klikni do tabulky — {mode_text}:**")
+
+# Paleta nástrojů: čísla 1..N + guma + poznámky (📝) + lupa (🔍)
+palette_cols = st.columns(N + 3, gap="small")
 
 for num in range(1, N + 1):
     with palette_cols[num - 1]:
@@ -297,6 +390,7 @@ for num in range(1, N + 1):
             type="primary" if st.session_state.selected_num == num else "secondary",
             on_click=select_tool,
             args=(num,),
+            disabled=(num in completed_nums),
             use_container_width=True,
         )
 
@@ -307,11 +401,23 @@ with palette_cols[N]:
         type="primary" if st.session_state.selected_num == 0 else "secondary",
         on_click=select_tool,
         args=(0,),
-        help="Smazat políčko",
+        disabled=all_completed,
+        help="Smazat políčko nebo poznámky",
         use_container_width=True,
     )
 
 with palette_cols[N + 1]:
+    st.button(
+        label="📝",
+        key="pick_notes",
+        type="primary" if st.session_state.notes_mode else "secondary",
+        on_click=toggle_notes,
+        disabled=all_completed,
+        help="Zapnout/vypnout psaní malých poznámek do políček",
+        use_container_width=True,
+    )
+
+with palette_cols[N + 2]:
     st.button(
         label="🔍",
         key="pick_inspect",
@@ -331,7 +437,7 @@ st.caption(
 if current_mistakes:
     st.error(f"Pozor: V mřížce máš chybu ({len(current_mistakes)} políček neodpovídá řešení).")
 
-# Vykreslení mřížky rozdělené do bloků BLOCK_R × BLOCK_C (počet bloků na výšku a šířku = N // rozměr_bloku)
+# Vykreslení mřížky rozdělené do bloků BLOCK_R × BLOCK_C
 num_block_rows = N // BLOCK_R
 num_block_cols = N // BLOCK_C
 
@@ -346,7 +452,13 @@ for b_r in range(num_block_rows):
                     for inner_c in range(BLOCK_C):
                         c = b_c * BLOCK_C + inner_c
                         val = st.session_state.board[r][c]
-                        label = str(val) if val != 0 else "\u00A0"
+                        if val != 0:
+                            label = str(val)
+                        elif st.session_state.notes[r][c]:
+                            label = format_cell_notes(st.session_state.notes[r][c])
+                        else:
+                            label = "\u00A0"
+
                         with cell_cols[inner_c]:
                             st.button(
                                 label=label,
@@ -373,10 +485,14 @@ with ctrl1:
 with ctrl2:
     if st.button("Vyřešit", use_container_width=True):
         st.session_state.board = copy.deepcopy(st.session_state.solution)
+        st.session_state.notes = [[set() for _ in range(N)] for _ in range(N)]
+        st.session_state.notes_mode = False
         st.rerun()
 
 with ctrl3:
     if st.button("Resetovat", use_container_width=True):
         st.session_state.board = copy.deepcopy(INITIAL_BOARD)
+        st.session_state.notes = [[set() for _ in range(N)] for _ in range(N)]
+        st.session_state.notes_mode = False
         st.session_state.active_cell = None
         st.rerun()
