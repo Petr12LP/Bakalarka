@@ -213,7 +213,7 @@ def cell_clicked(r, c):
                 st.session_state.notes[i][j].discard(tool)
 
 
-# Poskládá z aktivních poznámek v buňce malou mřížku (např. 3x3) pomocí pevných mezer
+# Poskládá z aktivních poznámek kompaktní mini mřížku (např. 3x3) bez nadbytečných mezer navíc
 def format_cell_notes(cell_notes):
     lines = []
     for ir in range(BLOCK_R):
@@ -221,7 +221,7 @@ def format_cell_notes(cell_notes):
         for ic in range(BLOCK_C):
             num = ir * BLOCK_C + ic + 1
             row_chars.append(str(num) if num in cell_notes else "\u00A0")
-        lines.append("\u00A0".join(row_chars))
+        lines.append("".join(row_chars))
     return "\n".join(lines)
 
 
@@ -243,6 +243,7 @@ def build_dynamic_grid_css(mistakes):
         height: 56px;
         padding: 0px !important;
         border-radius: 8px !important;
+        overflow: hidden !important;
         transition: all 0.1s ease-in-out !important;
     }
     div.stButton > button p,
@@ -301,15 +302,21 @@ def build_dynamic_grid_css(mistakes):
 
             outline = "3px solid #0f172a" if is_active_cell else "none"
 
-            # Pro poznámky zmenšíme písmo a zapneme neproporcionální font, aby držela mini tabulka 3x3
+            # Pro poznámky nastavíme malé neproporcionální písmo přímo na p, span i div uvnitř tlačítka
             note_css = ""
             if has_notes:
-                note_css = """
-                font-size: 0.68rem !important;
-                font-weight: 700 !important;
-                line-height: 1.15 !important;
-                white-space: pre !important;
-                font-family: 'Courier New', Courier, monospace !important;
+                note_css = f"""
+                .st-key-cell_{r}_{c} button p,
+                .st-key-cell_{r}_{c} button span,
+                .st-key-cell_{r}_{c} button div {{
+                    font-size: 0.56rem !important;
+                    font-weight: 700 !important;
+                    line-height: 1.05 !important;
+                    letter-spacing: 2px !important;
+                    padding-left: 2px !important;
+                    white-space: pre !important;
+                    font-family: 'Courier New', Courier, monospace !important;
+                }}
                 """
 
             rules.append(f"""
@@ -320,10 +327,11 @@ def build_dynamic_grid_css(mistakes):
                 box-shadow: {box_shadow} !important;
                 outline: {outline} !important;
             }}
-            .st-key-cell_{r}_{c} button p {{
+            .st-key-cell_{r}_{c} button p,
+            .st-key-cell_{r}_{c} button span {{
                 color: {fg} !important;
-                {note_css}
             }}
+            {note_css}
             """)
 
     return "<style>" + "\n".join(rules) + "</style>"
